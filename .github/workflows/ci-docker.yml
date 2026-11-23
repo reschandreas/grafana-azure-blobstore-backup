@@ -3,7 +3,7 @@ name: create container image
 on:
   pull_request:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '0 18 * * 0'
   workflow_dispatch:
   push:
     branches:

@@ -4,19 +4,21 @@
 # 1. Checks weekly for new gcx releases
 # 2. Updates the Dockerfile ARG if a new version is available
 # 3. Commits directly to main
-# 4. Bumps the minor version and pushes a Git tag → triggers release.yml
+# 4. Bumps the minor version and pushes a Git tag → triggers ci-docker.yml
 #
 # Version bumping:
 #   gcx update → Minor bump: v1.X.0  (patch resets to 0)
 #
-# No additional secrets required beyond GITHUB_TOKEN.
+# Requires the GH_PAT secret (a personal access token with contents:write)
+# so the tag push triggers ci-docker.yml. GITHUB_TOKEN alone cannot trigger
+# downstream workflows.
 
 name: Update gcx
 
 on:
   schedule:
-    - cron: '0 5 * * 1'  # Mondays 05:00 UTC (before Dependabot at 06:00)
-  workflow_dispatch:      # Manual trigger
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -82,20 +84,37 @@ jobs:
           # Re-fetch tags after the commit push
           git fetch --tags
 
-          # Get latest semver tag (default v0.0.0 if none exists)
-          LATEST_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || echo "v0.0.0")
+          # Get latest semver tag (default v1.0.0 if none exists)
+          LATEST_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v1.0.0"
+          fi
           echo "Latest tag: $LATEST_TAG"
 
           MAJOR=$(echo "$LATEST_TAG" | cut -d. -f1 | tr -d 'v')
           MINOR=$(echo "$LATEST_TAG" | cut -d. -f2)
+          # Guard against empty components from malformed tags (e.g. v.1.0)
+          if [ -z "$MAJOR" ]; then
+            MAJOR=1
+          fi
+          if [ -z "$MINOR" ]; then
+            MINOR=0
+          fi
 
           NEW_MINOR=$((MINOR + 1))
           NEW_TAG="v${MAJOR}.${NEW_MINOR}.0"
           echo "New tag: $NEW_TAG"
-          echo "new_tag=$NEW_TAG" >> $GITHUB_OUTPUT
 
+          # Skip tagging/push if the tag already exists (idempotent re-runs)
+          if git rev-parse "$NEW_TAG" >/dev/null 2>&1; then
+            echo "Tag $NEW_TAG already exists, skipping push"
+            echo "new_tag=$NEW_TAG" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "new_tag=$NEW_TAG" >> $GITHUB_OUTPUT
           git tag "$NEW_TAG"
-          # Use GH_PAT so the tag push triggers release.yml
+          # Use GH_PAT so the tag push triggers ci-docker.yml
           # (GITHUB_TOKEN pushes do not trigger subsequent workflow runs)
           git push "https://x-access-token:${{ secrets.GH_PAT }}@github.com/${{ github.repository }}.git" "$NEW_TAG"
 
@@ -113,7 +132,7 @@ jobs:
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "**Release tag:** \`${{ steps.bump.outputs.new_tag }}\`" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "release.yml will build and push \`ghcr.io/schmiddim/grafana-azure-blobstore-backup:${{ steps.bump.outputs.new_tag }}\`" >> $GITHUB_STEP_SUMMARY
+            echo "ci-docker.yml will build and push \`ghcr.io/schmiddim/grafana-azure-blobstore-backup:${{ steps.bump.outputs.new_tag }}\`" >> $GITHUB_STEP_SUMMARY
           else
             echo "**Status:** Already up to date. No changes made." >> $GITHUB_STEP_SUMMARY
           fi
