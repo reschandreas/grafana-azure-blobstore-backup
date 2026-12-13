@@ -10,7 +10,7 @@
 # Dependabot cannot track ARG versions - updated via update-gcx.yml workflow
 ARG GCX_VERSION=1.10.0
 
-FROM alpine:3.24 AS downloader
+FROM alpine:3.25 AS downloader
 
 ARG GCX_VERSION
 ARG TARGETARCH
